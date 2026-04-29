@@ -1,0 +1,14 @@
+
+# Modèle CamemBERT local
+models/camembert/
+*.safetensors
+
+# Fichiers Python temporaires
+__pycache__/
+*.pyc
+
+# Variables d'environnement
+.env
+
+# Environnement virtuel local
+.venv/

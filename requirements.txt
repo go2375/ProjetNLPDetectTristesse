@@ -5,3 +5,9 @@ numpy
 pandas
 plotly
 nltk
+# API locale CamemBERT
+fastapi
+uvicorn
+transformers
+torch
+safetensors
