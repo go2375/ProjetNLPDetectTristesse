@@ -10,6 +10,10 @@ import plotly.graph_objects as go
 import time
 import re
 import string
+from modele4 import predire_groq, charger_groq, GROQ_MODELS
+
+if "historique" not in st.session_state:
+    st.session_state["historique"] = []
 
 # ─── Configuration de la page ─────────────────────────────────────────────────
 st.set_page_config(
@@ -20,7 +24,8 @@ st.set_page_config(
 )
 
 # ─── Styles CSS personnalisés ─────────────────────────────────────────────────
-st.markdown("""
+st.markdown(
+    """
 <style>
 @import url('https://fonts.googleapis.com/css2?family=DM+Serif+Display:ital@0;1&family=DM+Sans:wght@300;400;500;600&display=swap');
 
@@ -147,7 +152,9 @@ html, body, [class*="css"] {
 section[data-testid="stSidebar"] {
     background: #1a1a2e;
 }
-section[data-testid="stSidebar"] * {
+section[data-testid="stSidebar"] p,
+section[data-testid="stSidebar"] span,
+section[data-testid="stSidebar"] div[data-testid="stMarkdownContainer"] {
     color: white !important;
 }
 section[data-testid="stSidebar"] .stSelectbox label,
@@ -204,52 +211,53 @@ section[data-testid="stSidebar"] h3 {
     margin-top: 2px;
 }
 </style>
-""", unsafe_allow_html=True)
+""",
+    unsafe_allow_html=True,
+)
 
 
 # ─── Constantes ───────────────────────────────────────────────────────────────
-LABELS = ['colère', 'dégoût', 'joie', 'neutre', 'peur', 'surprise', 'tristesse']
+LABELS = ["colère", "dégoût", "joie", "neutre", "peur", "surprise", "tristesse"]
 
 COULEURS_EMOTIONS = {
-    'joie':      '#10b981',
-    'tristesse': '#3b82f6',
-    'colère':    '#ef4444',
-    'peur':      '#8b5cf6',
-    'dégoût':    '#f97316',
-    'surprise':  '#f59e0b',
-    'neutre':    '#6b7280',
+    "joie": "#10b981",
+    "tristesse": "#3b82f6",
+    "colère": "#ef4444",
+    "peur": "#8b5cf6",
+    "dégoût": "#f97316",
+    "surprise": "#f59e0b",
+    "neutre": "#6b7280",
 }
 
 EMOJIS_EMOTIONS = {
-    'joie': '😊', 'tristesse': '😢', 'colère': '😠',
-    'peur': '😨', 'dégoût': '🤢', 'surprise': '😲', 'neutre': '😐',
+    "joie": "😊",
+    "tristesse": "😢",
+    "colère": "😠",
+    "peur": "😨",
+    "dégoût": "🤢",
+    "surprise": "😲",
+    "neutre": "😐",
 }
 
 DESCRIPTIONS_MODELES = {
-    '① SVM + TF-IDF':               'ML classique — rapide, interprétable, baseline',
-    '② CamemBERT fine-tuné':        'BERT français — fine-tuné sur ce dataset',
-    '③ DistilCamemBERT zero-shot':  'NLI zero-shot — sans entraînement spécifique',
-    '④ LLM (Mistral/Llama)':        'Grand modèle de langage — zero-shot ou few-shot',
-}
-
-# Métriques test simulées (à remplacer par vos vraies valeurs)
-METRIQUES_MODELES = {
-    '① SVM + TF-IDF':              {'F1-macro': '—', 'Accuracy': '—', 'F1-tristesse': '—'},
-    '② CamemBERT fine-tuné':       {'F1-macro': '—', 'Accuracy': '—', 'F1-tristesse': '—'},
-    '③ DistilCamemBERT zero-shot': {'F1-macro': '—', 'Accuracy': '—', 'F1-tristesse': '—'},
-    '④ LLM (Mistral/Llama)':       {'F1-macro': '—', 'Accuracy': '—', 'F1-tristesse': '—'},
+    "① SVM + TF-IDF": "ML classique — rapide, interprétable, baseline",
+    "② CamemBERT fine-tuné": "BERT français — fine-tuné sur ce dataset",
+    "③ DistilCamemBERT zero-shot": "NLI zero-shot — sans entraînement spécifique",
+    "④ LLM Groq (Llama)": "Llama via API Groq — zero-shot ou few-shot",
 }
 
 
 # ─── Chargement des modèles ────────────────────────────────────────────────────
+
 
 @st.cache_resource
 def charger_svm():
     """Charge le pipeline SVM + TF-IDF."""
     try:
         import joblib
-        artefact = joblib.load('models/svm_tfidf_emotions.pkl')
-        return artefact['pipeline'], artefact.get('pretraiter_fn', None)
+
+        artefact = joblib.load("models/svm_tfidf_emotions.pkl")
+        return artefact["pipeline"], artefact.get("pretraiter_fn", None)
     except Exception as e:
         st.error(f"❌ Erreur chargement SVM : {e}")
         return None, None
@@ -260,40 +268,45 @@ def charger_camembert():
     """Charge CamemBERT fine-tuné depuis Hugging Face Hub."""
     try:
         from transformers import pipeline as hf_pipeline
+
         # Remplacer par votre repo HF : "votre-pseudo/camembert-emotions"
         modele = hf_pipeline(
             "text-classification",
             model="votre-pseudo/camembert-emotions",
             return_all_scores=True,
-            device=-1  # CPU; mettre 0 pour GPU
+            device=-1,  # CPU; mettre 0 pour GPU
         )
         return modele
     except Exception as e:
         return None
+
 
 @st.cache_resource
 def charger_zeroshot():
     """Charge DistilCamemBERT NLI pour la classification zero-shot."""
     try:
         from transformers import pipeline as hf_pipeline
+
         modele = hf_pipeline(
-            "zero-shot-classification",
+            task="zero-shot-classification",
             model="cmarkea/distilcamembert-base-nli",
-            device=-1
+            tokenizer="cmarkea/distilcamembert-base-nli",
+            device=-1,
         )
         return modele
     except Exception as e:
         return None
+
 
 @st.cache_resource
 def charger_llm():
     """Charge le client API pour le LLM open-source."""
     try:
         from huggingface_hub import InferenceClient
+
         token = st.secrets.get("HF_TOKEN", None)
         client = InferenceClient(
-            model="mistralai/Mistral-7B-Instruct-v0.3",
-            token=token
+            model="mistralai/Mistral-7B-Instruct-v0.3", token=token
         )
         return client
     except Exception as e:
@@ -302,23 +315,26 @@ def charger_llm():
 
 # ─── Prétraitement (pour SVM) ──────────────────────────────────────────────────
 
+
 def pretraiter_texte(texte: str) -> str:
     """Prétraitement standard pour TF-IDF."""
     try:
         from nltk.corpus import stopwords
-        stops = set(stopwords.words('french'))
+
+        stops = set(stopwords.words("french"))
     except Exception:
         stops = set()
     texte = texte.lower()
-    texte = re.sub(r'http\S+|www\S+', '', texte)
-    texte = re.sub(r'\d+', '', texte)
-    texte = texte.translate(str.maketrans('', '', string.punctuation))
-    texte = re.sub(r'\s+', ' ', texte).strip()
+    texte = re.sub(r"http\S+|www\S+", "", texte)
+    texte = re.sub(r"\d+", "", texte)
+    texte = texte.translate(str.maketrans("", "", string.punctuation))
+    texte = re.sub(r"\s+", " ", texte).strip()
     tokens = [t for t in texte.split() if t not in stops and len(t) > 1]
-    return ' '.join(tokens)
+    return " ".join(tokens)
 
 
 # ─── Fonctions de prédiction ──────────────────────────────────────────────────
+
 
 def predire_svm(texte: str) -> dict | None:
     """Prédiction avec SVM + TF-IDF."""
@@ -337,7 +353,7 @@ def predire_camembert(texte: str) -> dict | None:
     if modele is None:
         return None
     resultats = modele(texte)[0]
-    return {r['label']: r['score'] for r in resultats}
+    return {r["label"]: r["score"] for r in resultats}
 
 
 def predire_zeroshot(texte: str) -> dict | None:
@@ -350,20 +366,22 @@ def predire_zeroshot(texte: str) -> dict | None:
         texte,
         candidate_labels=LABELS,
         hypothesis_template="Ce texte exprime de la {}.",
-        multi_label=False
+        multi_label=False,
     )
-    return dict(zip(res['labels'], res['scores']))
+    return dict(zip(res["labels"], res["scores"]))
 
 
-def predire_llm(texte: str, mode: str = 'zero-shot', modele_llm: str = 'Mistral 7B') -> dict | None:
+def predire_llm(
+    texte: str, mode: str = "zero-shot", modele_llm: str = "Mistral 7B"
+) -> dict | None:
     """Prédiction avec LLM open-source (zero-shot ou few-shot)."""
     client = charger_llm()
     if client is None:
         return None
 
-    labels_str = ' | '.join(LABELS)
+    labels_str = " | ".join(LABELS)
 
-    if mode == 'zero-shot':
+    if mode == "zero-shot":
         prompt = f"""Tu es un système expert en analyse d'émotions pour une association d'aide psychologique.
 
 Ta tâche : classer le texte suivant dans exactement UNE des 7 émotions.
@@ -377,14 +395,27 @@ Réponds UNIQUEMENT avec ce JSON (rien d'autre, pas de texte avant ou après) :
 
     else:  # few-shot
         exemples = [
-            ("Je n'arrête pas de pleurer depuis hier, tout me semble sans espoir.", "tristesse"),
+            (
+                "Je n'arrête pas de pleurer depuis hier, tout me semble sans espoir.",
+                "tristesse",
+            ),
             ("Quelle journée magnifique, je me sens léger et heureux !", "joie"),
-            ("Je vais te faire regretter ça, tu ne perds rien pour attendre.", "colère"),
-            ("Je ne sais pas trop comment me sentir, c'est une journée normale.", "neutre"),
-            ("J'entends des bruits bizarres la nuit, j'ai trop peur de rester seul.", "peur"),
+            (
+                "Je vais te faire regretter ça, tu ne perds rien pour attendre.",
+                "colère",
+            ),
+            (
+                "Je ne sais pas trop comment me sentir, c'est une journée normale.",
+                "neutre",
+            ),
+            (
+                "J'entends des bruits bizarres la nuit, j'ai trop peur de rester seul.",
+                "peur",
+            ),
         ]
-        exemples_str = '\n'.join(
-            f'Texte: "{t}" → {{"emotion": "{e}", "confiance": 0.92}}' for t, e in exemples
+        exemples_str = "\n".join(
+            f'Texte: "{t}" → {{"emotion": "{e}", "confiance": 0.92}}'
+            for t, e in exemples
         )
         prompt = f"""Tu es un système expert en analyse d'émotions pour une association d'aide psychologique.
 
@@ -401,13 +432,16 @@ Réponds UNIQUEMENT avec ce JSON :
     try:
         response = client.text_generation(prompt, max_new_tokens=80, temperature=0.1)
         import json
-        match = re.search(r'\{[^}]+\}', response, re.DOTALL)
+
+        match = re.search(r"\{[^}]+\}", response, re.DOTALL)
         if match:
             data = json.loads(match.group())
-            emotion = data.get('emotion', 'neutre').lower()
-            confiance = float(data.get('confiance', 0.5))
+            emotion = data.get("emotion", "neutre").lower()
+            confiance = float(data.get("confiance", 0.5))
             # On construit un dict avec la confidence sur l'émotion prédite
-            result = {label: round((1 - confiance) / (len(LABELS) - 1), 3) for label in LABELS}
+            result = {
+                label: round((1 - confiance) / (len(LABELS) - 1), 3) for label in LABELS
+            }
             if emotion in result:
                 result[emotion] = confiance
             return result
@@ -418,16 +452,18 @@ Réponds UNIQUEMENT avec ce JSON :
 
 # ─── Affichage des résultats ──────────────────────────────────────────────────
 
+
 def afficher_carte_resultat(nom_modele: str, scores: dict, seuil_tristesse: float):
     """Affiche une carte de résultat pour un modèle."""
     emotion_top = max(scores, key=scores.get)
     score_top = scores[emotion_top]
-    score_tristesse = scores.get('tristesse', 0)
-    couleur = COULEURS_EMOTIONS.get(emotion_top, '#6b7280')
-    emoji = EMOJIS_EMOTIONS.get(emotion_top, '❓')
+    score_tristesse = scores.get("tristesse", 0)
+    couleur = COULEURS_EMOTIONS.get(emotion_top, "#6b7280")
+    emoji = EMOJIS_EMOTIONS.get(emotion_top, "❓")
 
     # Carte principale
-    st.markdown(f"""
+    st.markdown(
+        f"""
     <div class="emotion-card">
         <div class="emotion-card-title">{nom_modele}</div>
         <div style="display:flex; align-items:center; gap:12px; margin-bottom:8px;">
@@ -441,11 +477,14 @@ def afficher_carte_resultat(nom_modele: str, scores: dict, seuil_tristesse: floa
             Score tristesse : <b style="color:#3b82f6">{score_tristesse:.1%}</b>
         </div>
     </div>
-    """, unsafe_allow_html=True)
+    """,
+        unsafe_allow_html=True,
+    )
 
     # Alerte tristesse
     if score_tristesse >= seuil_tristesse:
-        st.markdown(f"""
+        st.markdown(
+            f"""
         <div class="tristesse-alerte">
             <div class="tristesse-alerte-title">💙 Signal de tristesse détecté</div>
             <div class="tristesse-alerte-text">
@@ -453,43 +492,59 @@ def afficher_carte_resultat(nom_modele: str, scores: dict, seuil_tristesse: floa
                 Ce message mérite une attention prioritaire des bénévoles.
             </div>
         </div>
-        """, unsafe_allow_html=True)
+        """,
+            unsafe_allow_html=True,
+        )
 
     # Graphique en barres Plotly
-    df_scores = pd.DataFrame({
-        'Émotion': list(scores.keys()),
-        'Score': list(scores.values()),
-    }).sort_values('Score', ascending=True)
+    df_scores = pd.DataFrame(
+        {
+            "Émotion": list(scores.keys()),
+            "Score": list(scores.values()),
+        }
+    ).sort_values("Score", ascending=True)
+
+    def hex_to_rgba(hex_color, alpha):
+        h = hex_color.lstrip("#")
+        r, g, b = int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
+        return f"rgba({r},{g},{b},{alpha})"
 
     colors = [
-        COULEURS_EMOTIONS.get(e, '#6b7280') + ('ff' if e == emotion_top else '66')
-        for e in df_scores['Émotion']
+        hex_to_rgba(
+            COULEURS_EMOTIONS.get(e, "#6b7280"), 1.0 if e == emotion_top else 0.4
+        )
+        for e in df_scores["Émotion"]
     ]
 
-    fig = go.Figure(go.Bar(
-        x=df_scores['Score'],
-        y=df_scores['Émotion'],
-        orientation='h',
-        marker_color=colors,
-        text=[f'{v:.1%}' for v in df_scores['Score']],
-        textposition='outside',
-        textfont=dict(size=11, family='DM Sans'),
-    ))
+    fig = go.Figure(
+        go.Bar(
+            x=df_scores["Score"],
+            y=df_scores["Émotion"],
+            orientation="h",
+            marker_color=colors,
+            text=[f"{v:.1%}" for v in df_scores["Score"]],
+            textposition="outside",
+            textfont=dict(size=11, family="DM Sans"),
+        )
+    )
     fig.update_layout(
         margin=dict(l=0, r=60, t=10, b=10),
         height=220,
-        paper_bgcolor='rgba(0,0,0,0)',
-        plot_bgcolor='rgba(0,0,0,0)',
+        paper_bgcolor="rgba(0,0,0,0)",
+        plot_bgcolor="rgba(0,0,0,0)",
         xaxis=dict(
-            showgrid=True, gridcolor='#f3f4f6',
-            tickformat='.0%', range=[0, 1.1],
-            showline=False, zeroline=False,
+            showgrid=True,
+            gridcolor="#f3f4f6",
+            tickformat=".0%",
+            range=[0, 1.1],
+            showline=False,
+            zeroline=False,
         ),
         yaxis=dict(showgrid=False, showline=False),
-        font=dict(family='DM Sans', size=12),
+        font=dict(family="DM Sans", size=12),
         showlegend=False,
     )
-    st.plotly_chart(fig, use_container_width=True, config={'displayModeBar': False})
+    st.plotly_chart(fig, use_container_width=True, config={"displayModeBar": False})
 
 
 # ─── SIDEBAR ──────────────────────────────────────────────────────────────────
@@ -498,65 +553,50 @@ with st.sidebar:
     st.markdown("## ⚙️ Configuration")
     st.markdown("---")
 
-    # Mode
-    st.markdown("### Mode d'analyse")
-    mode = st.radio(
-        "Choisir",
-        ["Un seul modèle", "Comparer tous"],
-        label_visibility="collapsed"
-    )
-
-    st.markdown("---")
-
     # Sélection du modèle
-    if mode == "Un seul modèle":
-        st.markdown("### Modèle")
-        modele_choisi = st.selectbox(
-            "Modèle",
-            list(DESCRIPTIONS_MODELES.keys()),
-            label_visibility="collapsed"
-        )
-        st.caption(DESCRIPTIONS_MODELES[modele_choisi])
+    st.markdown("### Modèle")
+    modele_choisi = st.selectbox(
+        "Modèle", list(DESCRIPTIONS_MODELES.keys()), label_visibility="collapsed"
+    )
+    st.caption(DESCRIPTIONS_MODELES[modele_choisi])
 
-        # Options LLM
-        if 'LLM' in modele_choisi:
-            st.markdown("### Options LLM")
-            llm_mode = st.radio("Stratégie de prompt", ["zero-shot", "few-shot"])
-            llm_modele = st.selectbox("Modèle", ["Mistral 7B", "Llama 3 8B", "Llama 3 70B", "Mixtral 8x7B"])
-        else:
-            llm_mode = 'zero-shot'
-            llm_modele = 'Mistral 7B'
+    # Options LLM
+    if "LLM" in modele_choisi:
+        st.markdown("### Options LLM")
+        llm_mode = st.radio("Stratégie de prompt", ["zero-shot", "few-shot"])
+        llm_modele = st.selectbox("Modèle", list(GROQ_MODELS.keys()))
+    else:
+        llm_mode = "zero-shot"
+        llm_modele = "Llama 3.1 8B"
 
     st.markdown("---")
 
     # Seuil tristesse
     st.markdown("### 💙 Seuil d'alerte tristesse")
-    seuil_tristesse = st.slider(
+    seuil_pct = st.slider(
         "Seuil",
-        min_value=0.1, max_value=0.9,
-        value=0.4, step=0.05,
-        format="%.0f%%",
-        label_visibility="collapsed"
+        min_value=10,
+        max_value=90,
+        value=40,
+        step=5,
+        format="%d%%",
+        label_visibility="collapsed",
     )
-    st.caption(f"Alerte si score tristesse ≥ **{seuil_tristesse:.0%}**")
-
-    st.markdown("---")
-    st.markdown("### 📊 Métriques test")
-    for modele, metriques in METRIQUES_MODELES.items():
-        nom_court = modele[:2] + modele.split(' ')[1][:6]
-        f1 = metriques['F1-macro']
-        f1_t = metriques['F1-tristesse']
-        st.caption(f"**{modele}** — F1: {f1} | F1-triste: {f1_t}")
+    seuil_tristesse = seuil_pct / 100
+    st.caption(f"Alerte si score tristesse ≥ **{seuil_pct}%**")
 
 
 # ─── EN-TÊTE PRINCIPAL ────────────────────────────────────────────────────────
 
 col_titre, col_info = st.columns([3, 1])
 with col_titre:
-    st.markdown("""
+    st.markdown(
+        """
     <div class="main-title">💙 SoutienMoral</div>
     <div class="main-subtitle">Détecteur de la tristesse · 4 approches NLP comparées</div>
-    """, unsafe_allow_html=True)
+    """,
+        unsafe_allow_html=True,
+    )
 
 with col_info:
     st.markdown("<br>", unsafe_allow_html=True)
@@ -576,7 +616,7 @@ with col_input:
         placeholder="Ex : Je n'arrive plus à dormir, tout me semble inutile et sans espoir...",
         height=110,
         label_visibility="collapsed",
-        key="texte_input"
+        key="texte_input",
     )
     nb_mots = len(texte_input.split()) if texte_input.strip() else 0
     if texte_input.strip():
@@ -590,15 +630,30 @@ with col_btn:
 st.markdown("**Exemples rapides :**")
 col_ex1, col_ex2, col_ex3, col_ex4 = st.columns(4)
 exemples = [
-    ("😢 Tristesse implicite", "Je n'ai plus envie de sortir, tout le monde me manque et je me sens tellement seul."),
-    ("😊 Joie", "Quelle nouvelle incroyable ! Je suis tellement fier de ce qu'on a accompli ensemble !"),
+    (
+        "😶 Tristesse voilée",
+        "Je regarde les photos d'avant et je ne reconnais plus la personne que j'étais.",
+    ),
+    (
+        "😶 Vide intérieur",
+        "J'ai l'impression que les journées se ressemblent toutes et que rien n'a vraiment d'importance.",
+    ),
+    (
+        "😊 Joie",
+        "Quelle nouvelle incroyable ! Je suis tellement fier de ce qu'on a accompli ensemble !",
+    ),
     ("😠 Colère", "C'est inadmissible, on m'a encore menti. Je suis hors de moi."),
-    ("😐 Neutre", "La réunion est prévue pour demain matin à neuf heures dans la salle de conférence."),
 ]
+
+
+def set_exemple(texte):
+    st.session_state["texte_input"] = texte
+
+
 for col, (label_ex, texte_ex) in zip([col_ex1, col_ex2, col_ex3, col_ex4], exemples):
-    if col.button(label_ex, use_container_width=True):
-        st.session_state['texte_input'] = texte_ex
-        st.rerun()
+    col.button(
+        label_ex, on_click=set_exemple, args=(texte_ex,), use_container_width=True
+    )
 
 
 # ─── ANALYSE ──────────────────────────────────────────────────────────────────
@@ -606,162 +661,112 @@ for col, (label_ex, texte_ex) in zip([col_ex1, col_ex2, col_ex3, col_ex4], exemp
 if analyser and texte_input.strip():
     st.markdown('<hr class="separator">', unsafe_allow_html=True)
 
-    if mode == "Un seul modèle":
-        # ── Analyse avec un seul modèle ──────────────────────────────────────
-        with st.spinner(f"Analyse en cours avec {modele_choisi}..."):
-            t0 = time.time()
+    with st.spinner(f"Analyse en cours avec {modele_choisi}..."):
+        t0 = time.time()
 
-            if '① SVM' in modele_choisi:
-                scores = predire_svm(texte_input)
-            elif '② CamemBERT' in modele_choisi:
-                scores = predire_camembert(texte_input)
-            elif '③ Distil' in modele_choisi:
-                scores = predire_zeroshot(texte_input)
-            else:
-                scores = predire_llm(texte_input, mode=llm_mode, modele_llm=llm_modele)
-
-            duree = time.time() - t0
-
-        if scores is None:
-            st.error(f"⚠️ Le modèle **{modele_choisi}** n'est pas encore chargé. "
-                     f"Vérifiez que le fichier modèle est présent ou que l'API est configurée.")
+        if "① SVM" in modele_choisi:
+            scores = predire_svm(texte_input)
+        elif "② CamemBERT" in modele_choisi:
+            scores = predire_camembert(texte_input)
+        elif "③ Distil" in modele_choisi:
+            scores = predire_zeroshot(texte_input)
         else:
-            col_res, col_radar = st.columns([1, 1])
-            with col_res:
-                afficher_carte_resultat(modele_choisi, scores, seuil_tristesse)
-                st.caption(f"⏱ Temps d'inférence : {duree:.2f}s")
-            with col_radar:
-                # Radar chart
-                categories = list(scores.keys())
-                values = list(scores.values())
-                fig_radar = go.Figure(go.Scatterpolar(
-                    r=values + [values[0]],
-                    theta=categories + [categories[0]],
-                    fill='toself',
-                    fillcolor='rgba(59,130,246,0.15)',
-                    line=dict(color='#3b82f6', width=2),
-                    marker=dict(size=6, color='#3b82f6'),
-                ))
-                fig_radar.update_layout(
-                    polar=dict(
-                        radialaxis=dict(visible=True, range=[0, 1], tickformat='.0%', gridcolor='#f3f4f6'),
-                        angularaxis=dict(gridcolor='#f3f4f6'),
-                        bgcolor='white',
-                    ),
-                    paper_bgcolor='rgba(0,0,0,0)',
-                    margin=dict(l=40, r=40, t=40, b=40),
-                    height=280,
-                    showlegend=False,
-                )
-                st.plotly_chart(fig_radar, use_container_width=True, config={'displayModeBar': False})
+            scores = predire_groq(texte_input, mode=llm_mode, modele_llm=llm_modele)
 
+        duree = time.time() - t0
+
+    if scores is None:
+        st.error(
+            f"⚠️ Le modèle **{modele_choisi}** n'est pas encore chargé. "
+            f"Vérifiez que le fichier modèle est présent ou que l'API est configurée."
+        )
     else:
-        # ── Mode comparaison : tous les modèles ───────────────────────────────
-        st.markdown('<div class="compare-header">Comparaison des 4 approches</div>', unsafe_allow_html=True)
+        emotion_top = max(scores, key=scores.get)
 
-        modeles_fn = [
-            ('① SVM + TF-IDF',              lambda t: predire_svm(t)),
-            ('② CamemBERT fine-tuné',        lambda t: predire_camembert(t)),
-            ('③ DistilCamemBERT zero-shot',  lambda t: predire_zeroshot(t)),
-            ('④ LLM (Mistral 7B)',           lambda t: predire_llm(t, mode='few-shot')),
-        ]
+        # Sauvegarder dans l'historique
+        st.session_state["historique"].append(
+            {
+                "texte": texte_input[:80] + ("…" if len(texte_input) > 80 else ""),
+                "émotion": emotion_top,
+                "score": scores[emotion_top],
+                "modèle": modele_choisi,
+                "stratégie": llm_mode if "④" in modele_choisi else "—",
+            }
+        )
 
-        resultats = {}
-        durees = {}
+        col_res, col_info = st.columns([1, 1])
+        with col_res:
+            afficher_carte_resultat(modele_choisi, scores, seuil_tristesse)
+            st.caption(f"⏱ Temps d'inférence : {duree:.2f}s")
+        with col_info:
+            if "④" in modele_choisi:
+                badge_modele = llm_modele
+                badge_strategie = llm_mode
+            else:
+                badge_modele = modele_choisi
+                badge_strategie = "—"
 
-        # Barres de progression
-        progress_bar = st.progress(0, text="Démarrage de l'analyse...")
-        for i, (nom, fn) in enumerate(modeles_fn):
-            progress_bar.progress((i) / len(modeles_fn), text=f"Analyse avec {nom}...")
-            t0 = time.time()
-            scores = fn(texte_input)
-            durees[nom] = round(time.time() - t0, 2)
-            resultats[nom] = scores
-        progress_bar.progress(1.0, text="✅ Analyse terminée !")
-        time.sleep(0.5)
-        progress_bar.empty()
+            DESCRIPTIONS_EMOTIONS = {
+                "tristesse": "Chagrin, mélancolie, vide intérieur, perte de sens ou épuisement émotionnel détectés.",
+                "joie": "Bonheur, satisfaction, enthousiasme ou plaisir détectés.",
+                "colère": "Frustration, agacement, rage ou indignation détectés.",
+                "peur": "Anxiété, inquiétude, terreur ou appréhension détectées.",
+                "dégoût": "Répulsion, aversion ou écœurement détectés.",
+                "surprise": "Étonnement, stupéfaction ou incrédulité détectés.",
+                "neutre": "Absence d'émotion marquée — ton factuel ou informatif.",
+            }
 
-        # Affichage en grille 2×2
-        col1, col2 = st.columns(2)
-        colonnes = [col1, col2, col1, col2]
-
-        for col, (nom, scores) in zip(colonnes, resultats.items()):
-            with col:
-                if scores is None:
-                    st.error(f"⚠️ {nom} non disponible")
-                else:
-                    afficher_carte_resultat(nom, scores, seuil_tristesse)
-                    st.caption(f"⏱ {durees[nom]}s")
-
-        # ── Tableau comparatif ─────────────────────────────────────────────────
-        st.markdown('<hr class="separator">', unsafe_allow_html=True)
-        st.markdown("#### Tableau comparatif des scores")
-
-        data_tableau = {}
-        for nom, scores in resultats.items():
-            if scores:
-                nom_court = nom[:25]
-                data_tableau[nom_court] = {
-                    label: f"{scores.get(label, 0):.1%}" for label in LABELS
-                }
-                emotion_top = max(scores, key=scores.get)
-                data_tableau[nom_court]['🏆 Prédit'] = f"{EMOJIS_EMOTIONS.get(emotion_top, '')} {emotion_top}"
-                data_tableau[nom_court]['💙 Tristesse'] = f"{scores.get('tristesse', 0):.1%}"
-
-        if data_tableau:
-            df_tableau = pd.DataFrame(data_tableau).T
-            # Colonnes à afficher en premier
-            cols_ordre = ['🏆 Prédit', '💙 Tristesse'] + LABELS
-            cols_dispo = [c for c in cols_ordre if c in df_tableau.columns]
-            st.dataframe(
-                df_tableau[cols_dispo],
-                use_container_width=True,
-                height=210
+            st.markdown(
+                f"""
+            <div class="emotion-card" style="margin-top:0">
+                <div class="emotion-card-title">Modèle utilisé</div>
+                <div style="margin-bottom:12px">
+                    <span class="model-badge">{badge_modele}</span>
+                    <span class="model-badge" style="margin-left:6px">{badge_strategie}</span>
+                </div>
+                <div class="emotion-card-title">Interprétation</div>
+                <div style="font-size:0.92rem; color:#374151; line-height:1.6">
+                    {DESCRIPTIONS_EMOTIONS.get(emotion_top, '')}
+                </div>
+                <div style="margin-top:16px; font-size:0.8rem; color:#9ca3af">
+                    Confiance : <b>{scores[emotion_top]:.0%}</b> ·
+                    Texte analysé : <b>{len(texte_input.split())} mots</b>
+                </div>
+            </div>
+            """,
+                unsafe_allow_html=True,
             )
-
-        # ── Score tristesse comparé ────────────────────────────────────────────
-        st.markdown("#### Score de tristesse par modèle")
-        scores_tristes = {
-            nom: scores.get('tristesse', 0)
-            for nom, scores in resultats.items()
-            if scores
-        }
-        fig_comp = go.Figure(go.Bar(
-            x=list(scores_tristes.keys()),
-            y=list(scores_tristes.values()),
-            marker_color=[
-                '#3b82f6' if v >= seuil_tristesse else '#d1d5db'
-                for v in scores_tristes.values()
-            ],
-            text=[f'{v:.1%}' for v in scores_tristes.values()],
-            textposition='outside',
-            textfont=dict(size=12, family='DM Sans'),
-        ))
-        fig_comp.add_hline(
-            y=seuil_tristesse,
-            line_dash="dash", line_color="#ef4444",
-            annotation_text=f"Seuil alerte ({seuil_tristesse:.0%})",
-            annotation_position="right",
-        )
-        fig_comp.update_layout(
-            margin=dict(l=0, r=80, t=20, b=0),
-            height=220,
-            paper_bgcolor='rgba(0,0,0,0)',
-            plot_bgcolor='rgba(0,0,0,0)',
-            yaxis=dict(tickformat='.0%', range=[0, 1.1], gridcolor='#f3f4f6'),
-            xaxis=dict(showgrid=False),
-            font=dict(family='DM Sans'),
-            showlegend=False,
-        )
-        st.plotly_chart(fig_comp, use_container_width=True, config={'displayModeBar': False})
 
 elif analyser and not texte_input.strip():
     st.warning("Veuillez saisir un texte à analyser.")
 
 
+# ─── HISTORIQUE ───────────────────────────────────────────────────────────────
+if st.session_state["historique"]:
+    st.markdown('<hr class="separator">', unsafe_allow_html=True)
+    col_hist, col_clear = st.columns([5, 1])
+    with col_hist:
+        st.markdown("#### 🕓 Historique de la session")
+    with col_clear:
+        if st.button("Effacer", use_container_width=True):
+            st.session_state["historique"] = []
+            st.rerun()
+
+    df_hist = pd.DataFrame(reversed(st.session_state["historique"]))
+    df_hist["émotion"] = df_hist["émotion"].apply(
+        lambda e: f"{EMOJIS_EMOTIONS.get(e, '')} {e}"
+    )
+    df_hist["score"] = df_hist["score"].apply(lambda s: f"{s:.0%}")
+    st.dataframe(
+        df_hist[["texte", "émotion", "score", "modèle", "stratégie"]],
+        use_container_width=True,
+        hide_index=True,
+        height=min(60 + 35 * len(df_hist), 300),
+    )
+
 # ─── FOOTER ───────────────────────────────────────────────────────────────────
 st.markdown('<hr class="separator">', unsafe_allow_html=True)
 st.caption(
     "SoutienMoral · Projet NLP · Dataset JusteLeo/French-emotion (MIT) · "
-    "4 approches : SVM+TF-IDF · CamemBERT · DistilCamemBERT · LLM"
+    "4 approches : SVM+TF-IDF · CamemBERT · DistilCamemBERT · LLM Groq"
 )

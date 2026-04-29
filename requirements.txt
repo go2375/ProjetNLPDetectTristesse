@@ -5,6 +5,10 @@ numpy
 pandas
 plotly
 nltk
+python-dotenv
+openai
+requests
+
 # API locale CamemBERT
 fastapi
 uvicorn
