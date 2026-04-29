@@ -10,6 +10,7 @@ import plotly.graph_objects as go
 import time
 import re
 import string
+import requests
 from modele4 import predire_groq, charger_groq, GROQ_MODELS
 
 if "historique" not in st.session_state:
@@ -219,6 +220,18 @@ section[data-testid="stSidebar"] h3 {
 # ─── Constantes ───────────────────────────────────────────────────────────────
 LABELS = ["colère", "dégoût", "joie", "neutre", "peur", "surprise", "tristesse"]
 
+CAMEMBERT_API_URL = "http://127.0.0.1:8000/predict"
+
+CAMEMBERT_LABELS_TO_APP = {
+    "colere": "colère",
+    "degout": "dégoût",
+    "joie": "joie",
+    "neutre": "neutre",
+    "peur": "peur",
+    "surprise": "surprise",
+    "tristesse": "tristesse",
+}
+
 COULEURS_EMOTIONS = {
     "joie": "#10b981",
     "tristesse": "#3b82f6",
@@ -263,22 +276,15 @@ def charger_svm():
         return None, None
 
 
-@st.cache_resource
 def charger_camembert():
-    """Charge CamemBERT fine-tuné depuis Hugging Face Hub."""
+    """Vérifier que l'API locale CamemBERT est accessible."""
     try:
-        from transformers import pipeline as hf_pipeline
-
-        # Remplacer par votre repo HF : "votre-pseudo/camembert-emotions"
-        modele = hf_pipeline(
-            "text-classification",
-            model="votre-pseudo/camembert-emotions",
-            return_all_scores=True,
-            device=-1,  # CPU; mettre 0 pour GPU
-        )
-        return modele
-    except Exception as e:
-        return None
+        response = requests.get("http://127.0.0.1:8000/", timeout=5)
+        response.raise_for_status()
+        return True
+    except requests.RequestException as e:
+        st.error(f"❌ API CamemBERT inaccessible : {e}")
+        return False
 
 
 @st.cache_resource
@@ -348,12 +354,36 @@ def predire_svm(texte: str) -> dict | None:
 
 
 def predire_camembert(texte: str) -> dict | None:
-    """Prédiction avec CamemBERT fine-tuné."""
-    modele = charger_camembert()
-    if modele is None:
+    """Prédiction avec CamemBERT fine-tuné via API locale."""
+    if not charger_camembert():
         return None
-    resultats = modele(texte)[0]
-    return {r["label"]: r["score"] for r in resultats}
+
+    try:
+        response = requests.post(
+            CAMEMBERT_API_URL,
+            json={"text": texte},
+            timeout=30,
+        )
+        response.raise_for_status()
+        data = response.json()
+
+        scores_api = data.get("scores", {})
+
+        # Convertir les labels du modèle vers les labels affichés dans l'interface
+        scores = {
+            CAMEMBERT_LABELS_TO_APP.get(label, label): float(score)
+            for label, score in scores_api.items()
+        }
+
+        # Garantir que les 7 émotions sont présentes dans l'ordre attendu
+        return {
+            label: scores.get(label, 0.0)
+            for label in LABELS
+        }
+
+    except requests.RequestException as e:
+        st.error(f"❌ Erreur appel API CamemBERT : {e}")
+        return None
 
 
 def predire_zeroshot(texte: str) -> dict | None:

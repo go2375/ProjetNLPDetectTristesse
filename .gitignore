@@ -1,4 +1,11 @@
 .env
 __pycache__/
 *.pyc
+
+# Environnements virtuels locaux
 streamlit_env/
+.venv/
+
+# Modèle CamemBERT local
+models/camembert/
+*.safetensors
